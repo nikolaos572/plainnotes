@@ -122,6 +122,24 @@ def test_other_file_errors_stay_generic(
     assert "secret" not in response.text
 
 
+def test_missing_permissions_are_explained(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied", "/data/notes/secret")
+
+    monkeypatch.setattr(fsutil, "create_temp_dir", refused)
+    response = client.post("/api/notes", json={"title": "Refused", "content": ""})
+    assert response.status_code == 500
+    assert response.json()["code"] == "permission_denied"
+    assert response.json()["detail"].startswith("Permission error: ")
+    assert "secret" not in response.text
+    assert_security_headers(response)
+    # The log names the file, in one line.
+    assert "'/data/notes/secret'" in caplog.text
+    assert "Traceback" not in caplog.text
+
+
 def test_validation_errors_do_not_echo_input(client: TestClient) -> None:
     response = client.post("/api/notes", json={"title": "x", "content": 12345678})
     assert response.status_code == 422

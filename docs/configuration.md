@@ -100,6 +100,10 @@ The startup log shows the setting: `... read-only False, check attachments hash 
 
 `docker logs plainnotes` shows `Data directory /data is not writable by uid 61001`, followed by the command that fixes it. The data folder on the host does not belong to UID 61001: give it to that user with `sudo chown -R 61001:61001 <your data folder>`, then start plainnotes again.
 
+### A message says "Permission error"
+
+plainnotes is not allowed to read or change a file or folder in the data folder, usually because another user, such as root, copied it in or edited it. The server log names the file. Like everything in the data folder, it has to belong to the user plainnotes runs as; see [Your data](guide.md#your-data).
+
 ### Every page says "Saving is turned off"
 
 plainnotes found at startup that it cannot save safely, so it shows your notes read-only. The message on the page says why:

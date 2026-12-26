@@ -70,6 +70,7 @@ async def upload_attachment(
 def get_attachment(note_id: str, filename: str, data_dir: DataDirDep) -> FileResponse:
     """Serve an attachment: allowlisted types inline, everything else as a download."""
     path, info = attachments.find_attachment(data_dir, note_id, filename)
+    path.open("rb").close()  # An unreadable file has to fail before the response starts.
     media_type, inline = attachments.content_type(filename)
     return FileResponse(
         path,

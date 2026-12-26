@@ -440,6 +440,19 @@ def test_only_final_names_are_served(client: TestClient, note_id: str, data_root
         assert client.delete(f"/api/notes/{note_id}/attachments/{name}").status_code == 404
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_unreadable_attachment_gives_a_permission_error(
+    client: TestClient, note_id: str, data_root: Path
+) -> None:
+    upload(client, note_id, "locked.txt")
+    (folder(data_root, note_id) / "locked.txt").chmod(0)
+    url = f"/api/notes/{note_id}/attachments/locked.txt"
+    response = client.get(url)
+    assert response.status_code == 500
+    assert response.json()["code"] == "permission_denied"
+    assert client.delete(url).status_code == 204
+
+
 def test_symlinks_are_refused(
     client: TestClient, note_id: str, data_root: Path, tmp_path: Path
 ) -> None:

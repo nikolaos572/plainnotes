@@ -321,6 +321,36 @@ def test_unreadable_loose_file_does_not_break_startup_or_lists(app_factory, data
     assert unreadable.read_text() == "only copy"
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read and change every file")
+def test_notes_of_another_user_give_a_permission_error(client, data_root):
+    note = create(client, "Copied in", "#tag")
+    path = "/api/notes/" + note["id"]
+    file, folder = note_file(data_root, note), data_root / note["id"]
+
+    def refused(response):
+        return (response.status_code, response.json()["code"]) == (500, "permission_denied")
+
+    file.chmod(0)  # cannot be read
+    try:
+        assert refused(client.get(path))
+        assert [n["title"] for n in client.get("/api/notes").json()] == ["Copied in"]
+        assert len(client.get("/api/search", params={"q": "copied"}).json()) == 1
+        assert client.get("/api/tags").json() == []
+    finally:
+        file.chmod(0o600)
+    folder.chmod(0o500)  # can be read, but not changed
+    try:
+        assert client.get(path).json()["content"] == "#tag"
+        body = {"title": note["title"], "content": "#tag", "base_revision": note["revision"]}
+        assert refused(client.put(path, json={**body, "content": "changed"}))
+        assert refused(client.put(path, json={**body, "title": "Renamed"}))
+        assert refused(client.put(path + "/attachments/a.txt", content=b"x"))
+        assert refused(client.delete(path))
+    finally:
+        folder.chmod(0o700)
+    assert client.get(path).json()["content"] == "#tag"
+
+
 def test_history_is_not_exposed_by_api_or_search(client, data_root):
     note = create(client, "History isolation", "PRIVATE_HISTORY_MARKER")
     path = "/api/notes/" + note["id"]
