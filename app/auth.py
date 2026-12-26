@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import math
 import re
 import secrets
@@ -168,6 +169,19 @@ class Auth:
 def get_auth(request: Request) -> Auth:
     """The app's Auth object."""
     return request.app.state.auth
+
+
+def client_ip(request: Request) -> str:
+    """The visitor's IP address, for the rate limiter and the log, or "unknown".
+
+    Behind a trusted proxy it comes from X-Forwarded-For, where a visitor may have written any
+    text. A valid IPv6 address may still end in "%" and any text, so that part is dropped.
+    """
+    host = request.client.host if request.client else ""
+    try:
+        return str(ipaddress.ip_address(host.partition("%")[0]))
+    except ValueError:
+        return "unknown"
 
 
 def require_session(request: Request) -> str:

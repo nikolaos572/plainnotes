@@ -233,8 +233,13 @@ def test_login_failure_does_not_reveal_which_field(anon: TestClient) -> None:
     assert "set-cookie" not in responses[0].headers
 
 
-def test_login_rate_limit(anon: TestClient, caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.INFO):
+def test_login_rate_limit(
+    app_factory: Callable[..., FastAPI], caplog: pytest.LogCaptureFixture
+) -> None:
+    with (
+        TestClient(app_factory(), client=("203.0.113.7", 50000)) as anon,
+        caplog.at_level(logging.INFO),
+    ):
         for _ in range(5):
             response = anon.post(
                 "/api/login", json={"username": USERNAME, "password": "guess"}, headers=CSRF
@@ -248,11 +253,32 @@ def test_login_rate_limit(anon: TestClient, caplog: pytest.LogCaptureFixture) ->
     assert 1 <= int(limited.headers["retry-after"]) <= 900
     assert "set-cookie" not in limited.headers
     log = caplog.text
-    assert log.count("Failed login from testclient") == 5
+    assert log.count("Failed login from 203.0.113.7") == 5
     assert "rate limited" in log
     assert "guess" not in log
     assert PASSWORD not in log
     assert USERNAME not in log
+
+
+@pytest.mark.parametrize(
+    ("reported", "logged"),
+    [
+        ("2001:DB8:0::7", "2001:db8::7"),
+        ("8.8.8.8 INFO app: made up", "unknown"),
+        ("::1% INFO app: made up", "::1"),  # valid: an IPv6 address may end in "%" and any text
+    ],
+)
+def test_only_addresses_reach_the_log(
+    app_factory: Callable[..., FastAPI],
+    caplog: pytest.LogCaptureFixture,
+    reported: str,
+    logged: str,
+) -> None:
+    # Uvicorn takes this from X-Forwarded-For, where a visitor may have written anything.
+    with TestClient(app_factory(), client=(reported, 50000)) as visitor:
+        visitor.post("/api/login", json={"username": "x", "password": "y"}, headers=CSRF)
+    assert f"Failed login from {logged}" in caplog.messages
+    assert "made up" not in caplog.text
 
 
 def test_success_clears_failures(anon: TestClient) -> None:
