@@ -121,7 +121,8 @@ export async function editorView({ id, query }, app) {
     lineEnding: "\n",
     loadedTitle: "",
     loadedValue: "",
-    saving: false,
+    saving: null, // the running save, a promise
+    saveAgain: false, // whether to save once more after it
     leaving: false,
   };
 
@@ -324,6 +325,7 @@ export async function editorView({ id, query }, app) {
   async function attemptSave() {
     for (;;) {
       if (destroyed) return false;
+      state.saveAgain = false;
       const title = titleInput.value;
       const value = textarea.value;
       const content = contentForSave();
@@ -333,6 +335,7 @@ export async function editorView({ id, query }, app) {
           ? await api.updateNote(state.id, title, content, state.revision)
           : await api.createNote(title, content);
         await applySaved(saved, title, value);
+        if (state.saveAgain && isDirty()) continue;
         if (!destroyed) toast("Saved");
         return !isDirty();
       } catch (error) {
@@ -378,16 +381,22 @@ export async function editorView({ id, query }, app) {
     }
   }
 
-  /** Save if anything changed; resolves to true when nothing is left unsaved. */
+  /**
+   * Save if anything changed; resolves to true when nothing is left unsaved. Called during a
+   * save, it saves what was typed meanwhile as soon as that save is done.
+   */
   async function save() {
-    if (state.saving) return false;
+    if (state.saving) {
+      state.saveAgain = true;
+      return state.saving;
+    }
     if (!isDirty()) return true;
-    state.saving = true;
     saveButton.disabled = true;
+    state.saving = attemptSave();
     try {
-      return await attemptSave();
+      return await state.saving;
     } finally {
-      state.saving = false;
+      state.saving = null;
       saveButton.disabled = false;
     }
   }
@@ -397,8 +406,10 @@ export async function editorView({ id, query }, app) {
     if (state.leaving || !isDirty()) return true;
     const choice = await askSaveChanges();
     if (choice === "save") return save();
-    if (choice === "discard" && !deferDiscard) await dropDraft();
-    return choice === "discard";
+    if (choice !== "discard") return false;
+    state.saveAgain = false;
+    if (!deferDiscard) await dropDraft();
+    return true;
   }
 
   async function close() {

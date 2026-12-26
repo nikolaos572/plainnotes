@@ -357,6 +357,56 @@ def test_escape_asks_about_unsaved_changes(page: Page, server: Server) -> None:
     assert note_file(server, note).read_text() == "kept"
 
 
+def type_during_a_save(page: Page, note: dict) -> list[Route]:
+    """Save "one" in the editor, hold that request back, and type " two" meanwhile."""
+    page.goto(f"#/note/{note['id']}/edit")
+    page.get_by_label("Note text").click()
+    held: list[Route] = []
+    page.route("**/api/notes/*", lambda route: held.append(route), times=1)
+    page.keyboard.type("one")
+    page.keyboard.press("Control+s")
+    expect(page.locator(".editor-actions .primary")).to_be_disabled()
+    page.keyboard.type(" two")
+    return held
+
+
+def test_saving_again_during_a_save(page: Page, server: Server) -> None:
+    note = create_note(page, unique("Saved again"), "")
+    held = type_during_a_save(page, note)
+    page.keyboard.press("Control+s")
+    page.route("**/api/notes/*", lambda route: held.append(route), times=1)
+    with page.expect_request("**/api/notes/*"):
+        held[0].continue_()
+    page.keyboard.type(" three")  # Typed during the second save, without asking for a third.
+    held[1].continue_()
+    expect(page.locator(".editor-actions .primary")).to_be_enabled()
+    assert note_file(server, note).read_text() == "one two"
+    expect(page.locator(".dirty-dot")).to_be_visible()
+
+
+def test_closing_with_save_during_a_save(page: Page) -> None:
+    held = type_during_a_save(page, create_note(page, unique("Saved and closed"), ""))
+    page.keyboard.press("Escape")
+    page.locator("dialog[open]").get_by_role("button", name="Save").click()
+    held[0].continue_()
+    expect(page.locator(".note-text")).to_have_text("one two")
+
+
+def test_discard_takes_back_a_waiting_save(page: Page, server: Server) -> None:
+    note = create_note(page, unique("Taken back"), "")
+    held = type_during_a_save(page, note)
+    page.keyboard.press("Control+s")
+    page.get_by_text("Menu", exact=True).click()
+    page.get_by_role("button", name="Log out", exact=True).click()
+    page.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    held[0].continue_()  # The second question, whether to log out, is still open.
+    expect(page.locator(".editor-actions .primary")).to_be_enabled()
+    assert note_file(server, note).read_text() == "one"
+    page.locator("dialog[open]").get_by_role("button", name="Cancel").click()
+    expect(page.get_by_label("Note text")).to_have_value("one two")
+    expect(page.locator(".dirty-dot")).to_be_visible()
+
+
 def test_crlf_files_keep_their_line_endings(page: Page, server: Server) -> None:
     note = create_note(page, unique("Windows"), "one\r\ntwo\r\n")
     page.goto(f"#/note/{note['id']}/edit")
