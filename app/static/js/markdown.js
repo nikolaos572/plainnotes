@@ -45,14 +45,25 @@ export function tagHref(tag) {
 }
 
 /**
+ * The key that decides whether two spellings are the same tag, as the server does: it counts
+ * #Straße and #STRASSE as one tag and lists only the first.
+ * @param {string} tag tag body without "#"
+ * @returns {string}
+ */
+function tagKey(tag) {
+  // Lowercase first, because "ß" becomes "SS" in uppercase, but "ẞ" stays "ẞ".
+  return tag.toLowerCase().toUpperCase().normalize("NFC");
+}
+
+/**
  * Find the note's tags in one text node's text.
  * @param {string} text
- * @param {Set<string>} tags the tags the server found in the note
+ * @param {Set<string>} keys the tagKey of every tag the server found in the note
  * @returns {{index: number, text: string, body: string}[]}
  */
-function findTags(text, tags) {
+function findTags(text, keys) {
   return [...text.matchAll(TAG)]
-    .filter((match) => tags.has(match[1].toLowerCase()))
+    .filter((match) => keys.has(tagKey(match[1])))
     .map((match) => ({ index: match.index, text: match[0], body: match[1] }));
 }
 
@@ -219,8 +230,9 @@ function linkWikilinks(root, titles) {
 }
 
 function linkTags(root, tags) {
+  const keys = new Set(tags.map(tagKey));
   for (const node of textNodesOutsideLinksAndCode(root)) {
-    replaceInTextNode(node, findTags(node.data, tags), (tag) =>
+    replaceInTextNode(node, findTags(node.data, keys), (tag) =>
       el("a", { class: "tag", href: tagHref(tag.body) }, tag.text),
     );
   }
@@ -242,7 +254,7 @@ export function renderMarkdown(container, content, { noteId, titles = new Map(),
   addTaskCheckboxes(container);
   addHeadingIds(container);
   linkWikilinks(container, titles);
-  linkTags(container, new Set(tags));
+  linkTags(container, tags);
 }
 
 /**

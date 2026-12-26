@@ -459,12 +459,14 @@ def test_markdown_links_exactly_the_tags_of_the_note(page: Page) -> None:
             "**#bold** and **ends with #boldend**",
             "\\#escaped",
             "|#cell|b|\n|---|---|\n|c|d|",
+            "#Straße #STRASSE",  # one tag in two spellings
         ]
     )
     note = create_note(page, unique("Same tags"), content)
-    assert note["tags"] == ["task", "aftercode"]
+    assert note["tags"] == ["task", "aftercode", "straße"]
     open_markdown(page, note)
-    expect(page.locator(".markdown a.tag")).to_have_text(["#task", "#aftercode"])
+    links = ["#task", "#aftercode", "#Straße", "#STRASSE"]
+    expect(page.locator(".markdown a.tag")).to_have_text(links)
     expect(page.locator(".markdown strong")).to_have_text(["#bold", "ends with #boldend"])
 
 
