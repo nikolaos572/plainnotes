@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.attachments import INLINE_TYPES
 from tests.test_web import assert_security_headers
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -60,6 +61,12 @@ def test_only_markdown_js_reads_vendor_globals() -> None:
         source = path.read_text(encoding="utf-8")
         if path.name != "markdown.js":
             assert "markdownit" not in source and "DOMPurify" not in source, path.name
+
+
+def test_page_and_server_agree_on_what_opens_in_the_browser() -> None:
+    source = (STATIC / "js" / "api.js").read_text(encoding="utf-8")
+    [extensions] = re.findall(r"INLINE_EXTENSION\s*=\s*/\\\.\(([^)]+)\)\$/i;", source)
+    assert set(extensions.replace("jpe?g", "jpg|jpeg").split("|")) == set(INLINE_TYPES)
 
 
 def test_every_icon_is_defined_and_used() -> None:

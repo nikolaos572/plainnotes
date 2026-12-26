@@ -62,8 +62,7 @@ async function request(method, path, { json, query, signal } = {}) {
 }
 
 // Attachment types the server sends inline (app/attachments.py); everything else downloads.
-const INLINE_EXTENSION =
-  /\.(png|jpe?g|gif|webp|avif|bmp|ico|mp3|m4a|ogg|oga|opus|wav|flac|mp4|m4v|webm|ogv|mov|txt|log|md|csv)$/i;
+const INLINE_EXTENSION = /\.(png|jpe?g|gif|webp|avif|bmp|ico|txt|log|md|csv)$/i;
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i;
 
 /** @returns {boolean} true if the browser shows this attachment itself */
