@@ -1,5 +1,7 @@
 """Attachment routes: list, upload (raw streamed body), open/download and delete."""
 
+import asyncio
+
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
@@ -54,6 +56,10 @@ async def upload_attachment(
     except ClientDisconnect:
         await run_in_threadpool(upload.discard)
         raise ApiError(400, "bad_request", "The upload was interrupted.") from None
+    except asyncio.CancelledError:
+        # The server is stopping and would not wait for a thread to delete the temp file.
+        upload.discard()
+        raise
     except BaseException:
         await run_in_threadpool(upload.discard)
         raise

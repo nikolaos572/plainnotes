@@ -115,8 +115,8 @@ displaced at commit time, including a concurrent external version, but cannot pr
 external program from subsequently changing or deleting files. Do not run multiple app
 instances against the same data directory.
 
-Nothing in `notes/` is ever deleted automatically. A hidden temp file left by an
-interrupted save or upload stays where it is and is never shown. A storage check at every
+Nothing in `notes/` is ever deleted automatically. A hidden temp file left by a
+crash during a save or upload stays where it is and is never shown. A storage check at every
 start tries RENAME_EXCHANGE and RENAME_NOREPLACE on new files in the data folder's `testing/`
 folder, which is used for nothing else and is emptied first; it never touches the notes. If
 either operation is missing, or the disk is full or read-only at startup, the server runs

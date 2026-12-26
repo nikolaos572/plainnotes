@@ -1,6 +1,7 @@
 """Browser tests: the real app in a uvicorn subprocess, driven by Playwright and Chromium."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 from playwright.sync_api import (
     Browser,
@@ -29,7 +32,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
-from tests.conftest import PASSWORD, SECRET_KEY, USERNAME, free_port
+from tests.conftest import CSRF, PASSWORD, SECRET_KEY, USERNAME, free_port
 
 pytestmark = pytest.mark.e2e
 ROOT = Path(__file__).resolve().parent.parent
@@ -1350,6 +1353,34 @@ def test_trusted_proxy_network_limits_each_client_separately(tmp_path: Path) -> 
         statuses = [failed_login_status(server, "203.0.113.7") for _ in range(6)]
         assert statuses == [401] * 5 + [429]
         assert failed_login_status(server, "198.51.100.9") == 401
+
+
+# --- stopping the server --------------------------------------------------------------
+
+
+def test_stopping_during_an_upload_leaves_no_hidden_file(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+
+    def endless() -> Iterator[bytes]:
+        while True:
+            yield b"x" * 1000
+            time.sleep(0.05)
+
+    # running_server ends like `docker stop`: SIGTERM, then at most 10 seconds.
+    with running_server(data, tmp_path / "server.log") as server:
+        client = httpx.Client(base_url=server.url, headers=CSRF, timeout=30)
+        client.post("api/login", json={"username": USERNAME, "password": PASSWORD})
+        note = client.post("api/notes", json={"title": "Stopped", "content": ""}).json()
+        attachments = server.data / note["id"] / "attachments"
+
+        def upload() -> None:
+            with contextlib.suppress(httpx.HTTPError):  # The server cuts it off.
+                client.put(f"api/notes/{note['id']}/attachments/film.mp4", content=endless())
+
+        threading.Thread(target=upload, daemon=True).start()
+        eventually(lambda: list(attachments.glob(".plainnotes-tmp-*")), "upload did not start")
+    assert list(attachments.iterdir()) == []
 
 
 # --- wikilinks ------------------------------------------------------------------------

@@ -93,6 +93,12 @@ it runs read-only, logs the reason and shows it at the top of every page. The sa
 when the disk is full or read-only at startup; free space or fix the mount, then restart.
 
 Saves and uploads write a hidden `.plainnotes-tmp-…` file or folder next to their target and
-rename it into place when it is complete. If the server stops in that moment, the hidden copy
+rename it into place when it is complete. When plainnotes is stopped, for example with
+`docker stop`, running uploads get 5 seconds to finish; then they are cancelled and their hidden
+files deleted. If the server crashes or loses power during a save or upload, the hidden copy
 stays where it is: plainnotes never shows it and never deletes it. It holds what was being
-saved, so check it before you delete it yourself.
+saved, so check it before you delete it yourself. This lists every such copy:
+
+```bash
+sudo find data/notes -name '.plainnotes-tmp-*'
+```
