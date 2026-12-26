@@ -14,7 +14,7 @@ STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
 JS_FILES = sorted(STATIC.glob("js/**/*.js"))
 VENDOR_SHA256 = {
     "markdown-it.min.js": "494ba53db1aac9f676317dda7062bd9545b5f0bbe3f12b0ab1ab4f813825cfb0",
-    "purify.min.js": "cd37898f9782adf54820c413191b5691803f0f137c799d6edcfd38523b4c2c31",
+    "purify.min.js": "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9",
 }
 FORBIDDEN_JS = {
     "innerHTML": r"\binnerHTML\b",
