@@ -18,6 +18,7 @@ jobs:
         run: docker build --no-cache -t plainnotes:latest .
 
       - name: Save and compress Docker image
+        shell: bash # with pipefail, so that the step fails if docker does
         run: docker save plainnotes:latest | gzip > plainnotes.tar.gz
 
       - name: Upload Docker image as artifact
