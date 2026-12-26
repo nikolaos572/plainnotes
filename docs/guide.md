@@ -54,7 +54,7 @@ data/
 
 ## Attachments
 
-In the editor, upload files with the button, by dragging them onto the editor or by pasting (screenshots are named `pasted-YYYYMMDD-HHMMSS.png`). **Insert link** adds `![name](attachments/…)` for images and `[name](attachments/…)` for other files; these relative links also work in other Markdown tools. Images and plain text open in the browser; everything else, audio and video included, is downloaded.
+In the editor, upload files with the button, by dragging them onto the editor or by pasting (screenshots are named `pasted-YYYYMMDD-HHMMSS.png`). An upload goes on when you leave the editor; closing the tab would stop it, so the browser asks first. **Insert link** adds `![name](attachments/…)` for images and `[name](attachments/…)` for other files; these relative links also work in other Markdown tools. Images and plain text open in the browser; everything else, audio and video included, is downloaded.
 
 ## Keyboard shortcuts
 

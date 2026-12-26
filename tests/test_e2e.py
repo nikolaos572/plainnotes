@@ -677,6 +677,57 @@ def test_upload_image_and_see_it_in_markdown(page: Page, server: Server, tmp_pat
     expect(image_element).to_have_js_property("naturalWidth", 24)
 
 
+def test_downloading_does_not_ask_about_unsaved_text(page: Page) -> None:
+    note = create_note(page, unique("Downloads"), "saved")
+    page.goto(f"#/note/{note['id']}/edit")
+    names = ["backup.zip", "song.mp3"]
+    page.locator("input[type=file]").set_input_files(
+        files=[binary_file(name, name.encode()) for name in names]
+    )
+    rows = page.locator(".attachment-rows li")
+    expect(rows).to_have_count(2)
+    editor = page.get_by_label("Note text")
+    editor.fill("not saved yet")
+    for name in names:
+        with page.expect_download() as download:
+            rows.filter(has_text=name).get_by_role("link", name="Download").click()
+        assert download.value.suggested_filename == name
+        assert Path(download.value.path()).read_bytes() == name.encode()
+    expect(editor).to_have_value("not saved yet")  # The page fixture fails if a question appeared.
+
+
+def test_closing_the_tab_asks_while_a_file_uploads(context: BrowserContext, page: Page) -> None:
+    note = create_note(page, unique("Long upload"), "[backup](attachments/backup.zip)")
+    tab = context.new_page()  # The page fixture allows no questions.
+    questions: list[str] = []
+    tab.on("dialog", lambda dialog: (questions.append(dialog.type), dialog.dismiss()))
+    held: list[Route] = []
+    tab.route("**/attachments/slow.bin", lambda route: held.append(route))
+    tab.goto(f"#/note/{note['id']}/edit")
+    picker = tab.locator("input[type=file]")
+    picker.set_input_files(files=[binary_file("backup.zip", b"zip")])
+    expect(tab.locator(".attachment-rows li")).to_have_count(1)
+    picker.set_input_files(files=[binary_file("slow.bin", b"slow")])
+    expect(tab.locator(".upload-row")).to_be_visible()
+    # Leave the editor without saving; the upload goes on.
+    tab.get_by_label("Note text").fill("discarded")
+    tab.get_by_role("link", name="plainnotes", exact=True).click()
+    tab.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    tab.get_by_role("link", name=note["title"], exact=True).click()
+    tab.get_by_role("button", name="Markdown").click()
+    with tab.expect_download():  # A download does not leave the page.
+        tab.get_by_role("link", name="backup", exact=True).click()
+    assert questions == []
+    with tab.expect_event("dialog"):
+        tab.close(run_before_unload=True)
+    assert questions == ["beforeunload"]  # Answered with "stay".
+    held[0].continue_()
+    expect(tab.locator(".toast").last).to_have_text("Uploaded slow.bin")
+    with tab.expect_event("close"):  # Nothing is lost now, so no second question.
+        tab.close(run_before_unload=True)
+    assert questions == ["beforeunload"]
+
+
 # --- layout ---------------------------------------------------------------------------
 
 

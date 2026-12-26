@@ -572,6 +572,7 @@ export async function editorView({ id, query }, app) {
     uploading = true;
     while (uploads.length) await uploadOne(uploads.shift());
     uploading = false;
+    if (destroyed) window.removeEventListener("beforeunload", onBeforeUnload);
     await refreshFiles();
   }
 
@@ -668,7 +669,8 @@ export async function editorView({ id, query }, app) {
     destroy() {
       destroyed = true;
       if (draftTimer) writeDraft();
-      window.removeEventListener("beforeunload", onBeforeUnload);
+      // Uploads go on after the editor is left, so closing the tab must still ask.
+      if (!uploading) window.removeEventListener("beforeunload", onBeforeUnload);
     },
   };
 }

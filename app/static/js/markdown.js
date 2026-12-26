@@ -112,6 +112,8 @@ function rewriteUrls(root, noteId) {
       if (opensInBrowser(decoded(attachment[1]))) {
         link.setAttribute("target", "_blank");
         link.setAttribute("rel", "noopener noreferrer");
+      } else {
+        link.setAttribute("download", ""); // as in attachmentLink()
       }
     } else if (!LINK_PROTOCOLS.has(protocolOf(href))) {
       link.removeAttribute("href");

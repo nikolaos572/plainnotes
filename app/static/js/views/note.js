@@ -98,6 +98,8 @@ export function attachmentLink(noteId, attachment, label = attachment.name) {
       href: api.attachmentUrl(noteId, attachment.name),
       target: inline ? "_blank" : null,
       rel: inline ? "noopener noreferrer" : null,
+      // Without it the browser takes a download for leaving the page, and asks about unsaved text.
+      download: !inline,
     },
     label,
   );
