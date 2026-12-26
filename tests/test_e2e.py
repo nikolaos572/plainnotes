@@ -451,6 +451,32 @@ def test_tag_links(page: Page) -> None:
     expect(page.locator(".note-row").filter(has_text=note["title"])).to_be_visible()
 
 
+def test_markdown_links_exactly_the_tags_of_the_note(page: Page) -> None:
+    content = "\n\n".join(
+        [
+            "- [ ] #task milk",
+            "`code`#aftercode",
+            "**#bold** and **ends with #boldend**",
+            "\\#escaped",
+            "|#cell|b|\n|---|---|\n|c|d|",
+        ]
+    )
+    note = create_note(page, unique("Same tags"), content)
+    assert note["tags"] == ["task", "aftercode"]
+    open_markdown(page, note)
+    expect(page.locator(".markdown a.tag")).to_have_text(["#task", "#aftercode"])
+    expect(page.locator(".markdown strong")).to_have_text(["#bold", "ends with #boldend"])
+
+
+def test_task_list_checkboxes(page: Page) -> None:
+    note = create_note(page, unique("Tasks"), "- [x] small\n- [X] capital\n- [ ] open\n- [y] no\n")
+    open_markdown(page, note)
+    expect(page.locator(".markdown li")).to_have_text(["small", "capital", "open", "[y] no"])
+    boxes = page.locator(".markdown li").get_by_role("checkbox")
+    expect(boxes).to_have_count(3)
+    assert boxes.evaluate_all("boxes => boxes.map((box) => box.checked)") == [True, True, False]
+
+
 def test_heading_links_scroll_without_changing_the_route(page: Page) -> None:
     filler = "\n\n".join(f"Paragraph {i}" for i in range(80))
     note = create_note(

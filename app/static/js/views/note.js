@@ -173,7 +173,7 @@ export async function noteView({ id }, app) {
     } else {
       const container = el("div", { class: "markdown", translate: "no" });
       container.addEventListener("click", (event) => followInNoteLink(event, container));
-      renderMarkdown(container, note.content, { noteId: note.id, titles });
+      renderMarkdown(container, note.content, { noteId: note.id, titles, tags: note.tags });
       body.replaceChildren(container);
     }
   }
