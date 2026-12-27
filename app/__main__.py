@@ -14,6 +14,10 @@ from app.main import create_app
 
 logger = logging.getLogger("app")
 
+# After a stop signal, uploads get this long to finish; then they are cancelled and their temp
+# files deleted. `docker stop` kills the server after 10 seconds, which would leave those files.
+SHUTDOWN_SECONDS = 5
+
 
 class LogFormatter(logging.Formatter):
     """Show Uvicorn's server log as "uvicorn" instead of "uvicorn.error".
@@ -81,6 +85,7 @@ def main() -> None:
         access_log=False,
         log_config=None,
         log_level=settings.log_level.lower(),
+        timeout_graceful_shutdown=SHUTDOWN_SECONDS,
     )
 
 

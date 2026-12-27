@@ -94,6 +94,12 @@ def test_secret_key_length() -> None:
         ("READ_ONLY", "on"),
         ("CHECK_ATTACHMENTS_HASH", "enabled"),
         ("LOG_LEVEL", "TRACE"),
+        ("FORWARDED_ALLOW_IPS", "172.17.0.1/16"),  # not the first address of the network
+        ("FORWARDED_ALLOW_IPS", "172.17.0.0/33"),
+        ("FORWARDED_ALLOW_IPS", "npm"),
+        ("FORWARDED_ALLOW_IPS", "127.0.0.1;10.0.0.1"),
+        ("FORWARDED_ALLOW_IPS", "127.0.0.1,"),
+        ("FORWARDED_ALLOW_IPS", "*,10.0.0.1"),
         ("BASE_PATH", "notes"),
         ("BASE_PATH", "/notes/"),
         ("BASE_PATH", "/"),
@@ -126,6 +132,25 @@ def test_boolean_parsing(value: str, expected: bool) -> None:
     assert load(CHECK_ATTACHMENTS_HASH=value).check_attachments_hash is expected
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", "127.0.0.1"),  # the same as not setting it
+        ("172.17.0.0/16", "172.17.0.0/16"),
+        ("172.17.0.1, 192.168.1.10", "172.17.0.1,192.168.1.10"),
+        ("::1,fd00::/8", "::1,fd00::/8"),
+        ("*", "*"),
+    ],
+)
+def test_trusted_proxies(value: str, expected: str) -> None:
+    assert load(FORWARDED_ALLOW_IPS=value).forwarded_allow_ips == expected
+
+
+def test_misspelled_proxy_is_named() -> None:
+    with pytest.raises(ConfigError, match=r"'172\.17\.0\.1/16' is neither"):
+        load(FORWARDED_ALLOW_IPS="127.0.0.1, 172.17.0.1/16")
+
+
 def test_valid_base_paths() -> None:
     assert load(BASE_PATH="/a-b_c.d~e/f").base_path == "/a-b_c.d~e/f"
 
@@ -135,6 +160,13 @@ def test_short_password_warning_does_not_contain_password() -> None:
     assert len(warnings) == 1
     assert "short-pass" not in warnings[0]
     assert config_warnings(load(PASSWORD="twelve-chars")) == []
+
+
+@pytest.mark.parametrize("value", ["*", "0.0.0.0/0", "127.0.0.1,::/0"])
+def test_trusting_every_address_gets_a_warning(value: str) -> None:
+    [warning] = config_warnings(load(FORWARDED_ALLOW_IPS=value))
+    assert "PLAINNOTES_FORWARDED_ALLOW_IPS" in warning
+    assert config_warnings(load(FORWARDED_ALLOW_IPS="172.17.0.0/16")) == []
 
 
 def test_repr_hides_secrets() -> None:

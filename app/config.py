@@ -1,5 +1,6 @@
 """Parse and validate the PLAINNOTES_* environment variables into an immutable Settings object."""
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -9,6 +10,8 @@ _BOOL_VALUES = {"true": True, "1": True, "yes": True, "false": False, "0": False
 _LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 _INTEGER_RE = re.compile(r"[0-9]{1,9}")
 _BASE_PATH_RE = re.compile(r"/[A-Za-z0-9\-_.~/]*")
+# As trusted proxies, each of these includes every visitor.
+_EVERY_ADDRESS = frozenset({"*", "0.0.0.0/0", "::/0"})
 MIN_SECRET_KEY_LENGTH = 32
 SHORT_PASSWORD_LENGTH = 12
 
@@ -70,7 +73,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             optional("SESSION_DAYS"), "SESSION_DAYS", defaults.session_days, 1, 365
         ),
         cookie_secure=_boolean(optional("COOKIE_SECURE"), "COOKIE_SECURE", defaults.cookie_secure),
-        forwarded_allow_ips=optional("FORWARDED_ALLOW_IPS") or defaults.forwarded_allow_ips,
+        forwarded_allow_ips=_proxies(optional("FORWARDED_ALLOW_IPS"), defaults.forwarded_allow_ips),
         max_upload_mb=_integer(
             optional("MAX_UPLOAD_MB"), "MAX_UPLOAD_MB", defaults.max_upload_mb, 0, None
         ),
@@ -93,6 +96,11 @@ def config_warnings(settings: Settings) -> list[str]:
             f"PLAINNOTES_PASSWORD is shorter than {SHORT_PASSWORD_LENGTH} characters; "
             "choose a longer password."
         )
+    if _EVERY_ADDRESS.intersection(settings.forwarded_allow_ips.split(",")):
+        warnings.append(
+            "PLAINNOTES_FORWARDED_ALLOW_IPS trusts every address, so visitors can fake theirs and "
+            "get around the login limit; set it to your proxy's address or network."
+        )
     return warnings
 
 
@@ -113,6 +121,25 @@ def _boolean(value: str | None, name: str, default: bool) -> bool:
     if parsed is None:
         raise ConfigError(f"PLAINNOTES_{name} must be one of true/false/1/0/yes/no.")
     return parsed
+
+
+def _proxies(value: str | None, default: str) -> str:
+    if value is None:
+        return default
+    entries = [entry.strip() for entry in value.split(",")]
+    if entries == ["*"]:
+        return "*"
+    # Checked here, because Uvicorn silently ignores an entry it cannot read.
+    for entry in entries:
+        try:
+            ipaddress.ip_network(entry)
+        except ValueError:
+            raise ConfigError(
+                "PLAINNOTES_FORWARDED_ALLOW_IPS must be IP addresses or networks separated by "
+                f"commas, but {entry!r} is neither. A network is written with its first address: "
+                "172.17.0.0/16, not 172.17.0.1/16."
+            ) from None
+    return ",".join(entries)
 
 
 def _log_level(value: str | None) -> str:

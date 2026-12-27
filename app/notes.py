@@ -227,6 +227,8 @@ def find_note(data_dir: DataDir, note_id: str) -> NoteRef:
 def _load(ref: NoteRef) -> tuple[bytes, str]:
     try:
         data = fsutil.read_file(ref.path)
+    except PermissionError:
+        raise  # The note exists, so "not found" would be wrong.
     except OSError:
         raise NotFound from None
     try:
@@ -239,7 +241,7 @@ def read_content(ref: NoteRef) -> str | None:
     """The note's text, or None if the file is unreadable or not UTF-8."""
     try:
         return _load(ref)[1]
-    except (NotFound, NotUtf8):
+    except (NotFound, NotUtf8, PermissionError):
         return None
 
 

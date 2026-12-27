@@ -24,6 +24,8 @@ data/
 
 - **Ownership:** in Docker, plainnotes runs as UID 61001, which matches no account on the host, so everything it writes belongs to 61001. Your own account can read the notes and attachments (but not the private `.history` folders) and cannot change them. Add, edit, import or restore files with `sudo`, then give them to plainnotes: `sudo chown -R 61001:61001 data/notes`.
 - **Edit files directly** with any editor or sync tool. plainnotes reads the disk on every request, so changes, renamed files and new attachments appear on the next page load. Changes detected before saving show a conflict dialog. Avoid simultaneous writes with external editors: they do not participate in the app lock. Content saves retain the exact displaced file under the note folder’s hidden .history/ directory, including an external version replaced at the final instant.
+- **Keep only one `.md` file in each note folder.** With a second one, such as a conflict copy from a sync tool, plainnotes cannot tell which of them is the note and stops showing it; the server log names the folder. Nothing is lost: delete the extra file, or move it into `notes/`, where it becomes a note of its own.
+- **Attachments you copy in by hand** appear only if their names contain none of `\ : * ? " < > |` and do not start or end with a dot or a space. Rename the others.
 - **Import existing notes** (in writable mode) by placing `.md` files directly in the `notes/` folder. On the next start or page load, each one is moved into a new note folder (the file itself and its date stay unchanged). Files whose name is not a valid title, whose title is already used, or that plainnotes cannot read stay where they are, and the server log says why. Try it on a copy of your files first.
 - **Back up** by copying the whole data folder as root (`sudo`), so that the private `.history` folders are included; it contains everything.
 - **The trash:** deleting a note moves its folder, with its attachments, to `.trash/`. From the Trash page you can restore it or delete it permanently. Nothing is purged automatically. **Empty trash** deletes only the notes the page lists, so a note moved to the trash from another tab in the meantime stays.
@@ -54,7 +56,7 @@ data/
 
 ## Attachments
 
-In the editor, upload files with the button, by dragging them onto the editor or by pasting (screenshots are named `pasted-YYYYMMDD-HHMMSS.png`). **Insert link** adds `![name](attachments/…)` for images and `[name](attachments/…)` for other files; these relative links also work in other Markdown tools. Images, audio, video and plain text open in the browser; everything else is downloaded.
+In the editor, upload files with the button, by dragging them onto the editor or by pasting (screenshots are named `pasted-YYYYMMDD-HHMMSS.png`). An upload goes on when you leave the editor; closing the tab would stop it, so the browser asks first. **Insert link** adds `![name](attachments/…)` for images and `[name](attachments/…)` for other files; these relative links also work in other Markdown tools. Images and plain text open in the browser; everything else, audio and video included, is downloaded.
 
 ## Keyboard shortcuts
 
@@ -93,6 +95,12 @@ it runs read-only, logs the reason and shows it at the top of every page. The sa
 when the disk is full or read-only at startup; free space or fix the mount, then restart.
 
 Saves and uploads write a hidden `.plainnotes-tmp-…` file or folder next to their target and
-rename it into place when it is complete. If the server stops in that moment, the hidden copy
+rename it into place when it is complete. When plainnotes is stopped, for example with
+`docker stop`, running uploads get 5 seconds to finish; then they are cancelled and their hidden
+files deleted. If the server crashes or loses power during a save or upload, the hidden copy
 stays where it is: plainnotes never shows it and never deletes it. It holds what was being
-saved, so check it before you delete it yourself.
+saved, so check it before you delete it yourself. This lists every such copy:
+
+```bash
+sudo find data/notes -name '.plainnotes-tmp-*'
+```

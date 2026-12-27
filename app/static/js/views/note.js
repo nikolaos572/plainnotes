@@ -98,6 +98,8 @@ export function attachmentLink(noteId, attachment, label = attachment.name) {
       href: api.attachmentUrl(noteId, attachment.name),
       target: inline ? "_blank" : null,
       rel: inline ? "noopener noreferrer" : null,
+      // Without it the browser takes a download for leaving the page, and asks about unsaved text.
+      download: !inline,
     },
     label,
   );
@@ -171,7 +173,7 @@ export async function noteView({ id }, app) {
     } else {
       const container = el("div", { class: "markdown", translate: "no" });
       container.addEventListener("click", (event) => followInNoteLink(event, container));
-      renderMarkdown(container, note.content, { noteId: note.id, titles });
+      renderMarkdown(container, note.content, { noteId: note.id, titles, tags: note.tags });
       body.replaceChildren(container);
     }
   }

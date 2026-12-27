@@ -18,13 +18,9 @@ const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const IMAGE_PROTOCOLS = new Set(["http:", "https:"]);
 const ATTACHMENT_URL = /^(?:\.\/)?attachments\/([^/?#]+)$/;
 
-// Tag rules shared with the server (app/text.py). (?=(X+))\1 is an atomic match of X+, the
-// JavaScript equivalent of Python's possessive [\w-]++, so the regex never backtracks.
-const TAG_BODY = String.raw`(?=([\p{L}\p{N}_-]+))\1`;
-const TAG_END = String.raw`(?=[\s.,;:!?)\]}]|$)`;
-const TAG_AFTER_SPACE = new RegExp(String.raw`(?<=\s)#${TAG_BODY}${TAG_END}`, "gu");
-const TAG_AT_LINE_START = new RegExp(String.raw`(?:^|(?<=\s))#${TAG_BODY}${TAG_END}`, "gu");
-const HAS_LETTER = /\p{L}/u;
+// What may be a tag, by the server's rules (app/text.py). (?=(X+))\1 is an atomic match of X+,
+// the JavaScript equivalent of Python's possessive [\w-]++, so the regex never backtracks.
+const TAG = /(?:^|(?<=\s))#(?=([\p{L}\p{N}_-]+))\1(?=[\s.,;:!?)\]}]|$)/gu;
 const WIKILINK = /\[\[([^[\]\n]+)\]\]/g;
 
 let parser = null;
@@ -49,15 +45,25 @@ export function tagHref(tag) {
 }
 
 /**
- * Find tags in one text node's text.
+ * The key that decides whether two spellings are the same tag, as the server does: it counts
+ * #Straße and #STRASSE as one tag and lists only the first.
+ * @param {string} tag tag body without "#"
+ * @returns {string}
+ */
+function tagKey(tag) {
+  // Lowercase first, because "ß" becomes "SS" in uppercase, but "ẞ" stays "ẞ".
+  return tag.toLowerCase().toUpperCase().normalize("NFC");
+}
+
+/**
+ * Find the note's tags in one text node's text.
  * @param {string} text
- * @param {boolean} atLineStart whether the text starts a line
+ * @param {Set<string>} keys the tagKey of every tag the server found in the note
  * @returns {{index: number, text: string, body: string}[]}
  */
-export function findTags(text, atLineStart) {
-  const pattern = atLineStart ? TAG_AT_LINE_START : TAG_AFTER_SPACE;
-  return [...text.matchAll(pattern)]
-    .filter((match) => HAS_LETTER.test(match[1]))
+function findTags(text, keys) {
+  return [...text.matchAll(TAG)]
+    .filter((match) => keys.has(tagKey(match[1])))
     .map((match) => ({ index: match.index, text: match[0], body: match[1] }));
 }
 
@@ -112,6 +118,8 @@ function rewriteUrls(root, noteId) {
       if (opensInBrowser(decoded(attachment[1]))) {
         link.setAttribute("target", "_blank");
         link.setAttribute("rel", "noopener noreferrer");
+      } else {
+        link.setAttribute("download", ""); // as in attachmentLink()
       }
     } else if (!LINK_PROTOCOLS.has(protocolOf(href))) {
       link.removeAttribute("href");
@@ -159,10 +167,10 @@ function leadingText(item) {
 function addTaskCheckboxes(root) {
   for (const item of root.querySelectorAll("li")) {
     const text = leadingText(item);
-    const marker = text && /^\[( |x)\] /.exec(text.data);
+    const marker = text && /^\[([ xX])\] /.exec(text.data);
     if (!marker) continue;
     text.data = text.data.slice(marker[0].length);
-    const done = marker[1] === "x";
+    const done = marker[1] !== " ";
     const box = el("input", {
       type: "checkbox",
       disabled: true,
@@ -221,11 +229,10 @@ function linkWikilinks(root, titles) {
   }
 }
 
-function linkTags(root) {
+function linkTags(root, tags) {
+  const keys = new Set(tags.map(tagKey));
   for (const node of textNodesOutsideLinksAndCode(root)) {
-    const previous = node.previousSibling;
-    const atLineStart = previous === null || previous.nodeName === "BR";
-    replaceInTextNode(node, findTags(node.data, atLineStart), (tag) =>
+    replaceInTextNode(node, findTags(node.data, keys), (tag) =>
       el("a", { class: "tag", href: tagHref(tag.body) }, tag.text),
     );
   }
@@ -235,9 +242,11 @@ function linkTags(root) {
  * Render a note's Markdown into container.
  * @param {HTMLElement} container
  * @param {string} content the note text
- * @param {{noteId: string, titles?: Map<string, string>}} options titles maps titleKey → note ID
+ * @param {{noteId: string, titles?: Map<string, string>, tags?: string[]}} options titles maps
+ *   titleKey → note ID; tags are the note's tags as the server lists them. Only those become
+ *   links, because "**#this**" and "\#this" look like tags once rendered, but are none.
  */
-export function renderMarkdown(container, content, { noteId, titles = new Map() }) {
+export function renderMarkdown(container, content, { noteId, titles = new Map(), tags = [] }) {
   const html = markdown().render(content);
   container.replaceChildren(window.DOMPurify.sanitize(html, PURIFY_OPTIONS));
   rewriteUrls(container, noteId);
@@ -245,7 +254,7 @@ export function renderMarkdown(container, content, { noteId, titles = new Map() 
   addTaskCheckboxes(container);
   addHeadingIds(container);
   linkWikilinks(container, titles);
-  linkTags(container);
+  linkTags(container, tags);
 }
 
 /**

@@ -18,7 +18,7 @@ router = APIRouter()
 async def login(body: LoginRequest, request: Request) -> Response:
     """Check the credentials (rate-limited) and set the session cookie."""
     state = auth.get_auth(request)
-    ip = request.client.host if request.client else "unknown"
+    ip = auth.client_ip(request)
     retry_after = state.limiter.retry_after(ip)
     if retry_after is not None:
         logger.warning("Login attempt from %s rejected: rate limited", ip)

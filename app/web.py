@@ -124,6 +124,17 @@ def _revision_conflict(request: Request, exc: notes.RevisionConflict) -> JSONRes
     )
 
 
+def _permission_error(request: Request, exc: PermissionError) -> JSONResponse:
+    # Only the log names the file: responses never contain paths.
+    logger.error("Permission error while serving a request: %s", exc)
+    return error_response(
+        500,
+        "permission_denied",
+        "Permission error: plainnotes is not allowed to read or change this file or folder. "
+        "Please check its permissions on the server.",
+    )
+
+
 def _api_error(request: Request, exc: ApiError) -> JSONResponse:
     return error_response(exc.status, exc.code, exc.detail, exc.headers, exc.extra)
 
@@ -149,6 +160,7 @@ def install_error_handlers(app: FastAPI) -> None:
     """Register every error mapping on the app."""
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(notes.RevisionConflict, _revision_conflict)
+    app.add_exception_handler(PermissionError, _permission_error)
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     for exc_type in SERVICE_ERRORS:

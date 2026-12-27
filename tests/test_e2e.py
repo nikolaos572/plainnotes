@@ -1,6 +1,7 @@
 """Browser tests: the real app in a uvicorn subprocess, driven by Playwright and Chromium."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 from playwright.sync_api import (
     Browser,
@@ -29,7 +32,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
-from tests.conftest import PASSWORD, SECRET_KEY, USERNAME, free_port
+from tests.conftest import CSRF, PASSWORD, SECRET_KEY, USERNAME, free_port
 
 pytestmark = pytest.mark.e2e
 ROOT = Path(__file__).resolve().parent.parent
@@ -354,6 +357,56 @@ def test_escape_asks_about_unsaved_changes(page: Page, server: Server) -> None:
     assert note_file(server, note).read_text() == "kept"
 
 
+def type_during_a_save(page: Page, note: dict) -> list[Route]:
+    """Save "one" in the editor, hold that request back, and type " two" meanwhile."""
+    page.goto(f"#/note/{note['id']}/edit")
+    page.get_by_label("Note text").click()
+    held: list[Route] = []
+    page.route("**/api/notes/*", lambda route: held.append(route), times=1)
+    page.keyboard.type("one")
+    page.keyboard.press("Control+s")
+    expect(page.locator(".editor-actions .primary")).to_be_disabled()
+    page.keyboard.type(" two")
+    return held
+
+
+def test_saving_again_during_a_save(page: Page, server: Server) -> None:
+    note = create_note(page, unique("Saved again"), "")
+    held = type_during_a_save(page, note)
+    page.keyboard.press("Control+s")
+    page.route("**/api/notes/*", lambda route: held.append(route), times=1)
+    with page.expect_request("**/api/notes/*"):
+        held[0].continue_()
+    page.keyboard.type(" three")  # Typed during the second save, without asking for a third.
+    held[1].continue_()
+    expect(page.locator(".editor-actions .primary")).to_be_enabled()
+    assert note_file(server, note).read_text() == "one two"
+    expect(page.locator(".dirty-dot")).to_be_visible()
+
+
+def test_closing_with_save_during_a_save(page: Page) -> None:
+    held = type_during_a_save(page, create_note(page, unique("Saved and closed"), ""))
+    page.keyboard.press("Escape")
+    page.locator("dialog[open]").get_by_role("button", name="Save").click()
+    held[0].continue_()
+    expect(page.locator(".note-text")).to_have_text("one two")
+
+
+def test_discard_takes_back_a_waiting_save(page: Page, server: Server) -> None:
+    note = create_note(page, unique("Taken back"), "")
+    held = type_during_a_save(page, note)
+    page.keyboard.press("Control+s")
+    page.get_by_text("Menu", exact=True).click()
+    page.get_by_role("button", name="Log out", exact=True).click()
+    page.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    held[0].continue_()  # The second question, whether to log out, is still open.
+    expect(page.locator(".editor-actions .primary")).to_be_enabled()
+    assert note_file(server, note).read_text() == "one"
+    page.locator("dialog[open]").get_by_role("button", name="Cancel").click()
+    expect(page.get_by_label("Note text")).to_have_value("one two")
+    expect(page.locator(".dirty-dot")).to_be_visible()
+
+
 def test_crlf_files_keep_their_line_endings(page: Page, server: Server) -> None:
     note = create_note(page, unique("Windows"), "one\r\ntwo\r\n")
     page.goto(f"#/note/{note['id']}/edit")
@@ -446,6 +499,34 @@ def test_tag_links(page: Page) -> None:
     ]
     links.first.click()
     expect(page.locator(".note-row").filter(has_text=note["title"])).to_be_visible()
+
+
+def test_markdown_links_exactly_the_tags_of_the_note(page: Page) -> None:
+    content = "\n\n".join(
+        [
+            "- [ ] #task milk",
+            "`code`#aftercode",
+            "**#bold** and **ends with #boldend**",
+            "\\#escaped",
+            "|#cell|b|\n|---|---|\n|c|d|",
+            "#Straße #STRASSE",  # one tag in two spellings
+        ]
+    )
+    note = create_note(page, unique("Same tags"), content)
+    assert note["tags"] == ["task", "aftercode", "straße"]
+    open_markdown(page, note)
+    links = ["#task", "#aftercode", "#Straße", "#STRASSE"]
+    expect(page.locator(".markdown a.tag")).to_have_text(links)
+    expect(page.locator(".markdown strong")).to_have_text(["#bold", "ends with #boldend"])
+
+
+def test_task_list_checkboxes(page: Page) -> None:
+    note = create_note(page, unique("Tasks"), "- [x] small\n- [X] capital\n- [ ] open\n- [y] no\n")
+    open_markdown(page, note)
+    expect(page.locator(".markdown li")).to_have_text(["small", "capital", "open", "[y] no"])
+    boxes = page.locator(".markdown li").get_by_role("checkbox")
+    expect(boxes).to_have_count(3)
+    assert boxes.evaluate_all("boxes => boxes.map((box) => box.checked)") == [True, True, False]
 
 
 def test_heading_links_scroll_without_changing_the_route(page: Page) -> None:
@@ -675,6 +756,57 @@ def test_upload_image_and_see_it_in_markdown(page: Page, server: Server, tmp_pat
         "src", f"api/notes/{note['id']}/attachments/screen%20shot%20%281%29.png"
     )
     expect(image_element).to_have_js_property("naturalWidth", 24)
+
+
+def test_downloading_does_not_ask_about_unsaved_text(page: Page) -> None:
+    note = create_note(page, unique("Downloads"), "saved")
+    page.goto(f"#/note/{note['id']}/edit")
+    names = ["backup.zip", "song.mp3"]
+    page.locator("input[type=file]").set_input_files(
+        files=[binary_file(name, name.encode()) for name in names]
+    )
+    rows = page.locator(".attachment-rows li")
+    expect(rows).to_have_count(2)
+    editor = page.get_by_label("Note text")
+    editor.fill("not saved yet")
+    for name in names:
+        with page.expect_download() as download:
+            rows.filter(has_text=name).get_by_role("link", name="Download").click()
+        assert download.value.suggested_filename == name
+        assert Path(download.value.path()).read_bytes() == name.encode()
+    expect(editor).to_have_value("not saved yet")  # The page fixture fails if a question appeared.
+
+
+def test_closing_the_tab_asks_while_a_file_uploads(context: BrowserContext, page: Page) -> None:
+    note = create_note(page, unique("Long upload"), "[backup](attachments/backup.zip)")
+    tab = context.new_page()  # The page fixture allows no questions.
+    questions: list[str] = []
+    tab.on("dialog", lambda dialog: (questions.append(dialog.type), dialog.dismiss()))
+    held: list[Route] = []
+    tab.route("**/attachments/slow.bin", lambda route: held.append(route))
+    tab.goto(f"#/note/{note['id']}/edit")
+    picker = tab.locator("input[type=file]")
+    picker.set_input_files(files=[binary_file("backup.zip", b"zip")])
+    expect(tab.locator(".attachment-rows li")).to_have_count(1)
+    picker.set_input_files(files=[binary_file("slow.bin", b"slow")])
+    expect(tab.locator(".upload-row")).to_be_visible()
+    # Leave the editor without saving; the upload goes on.
+    tab.get_by_label("Note text").fill("discarded")
+    tab.get_by_role("link", name="plainnotes", exact=True).click()
+    tab.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    tab.get_by_role("link", name=note["title"], exact=True).click()
+    tab.get_by_role("button", name="Markdown").click()
+    with tab.expect_download():  # A download does not leave the page.
+        tab.get_by_role("link", name="backup", exact=True).click()
+    assert questions == []
+    with tab.expect_event("dialog"):
+        tab.close(run_before_unload=True)
+    assert questions == ["beforeunload"]  # Answered with "stay".
+    held[0].continue_()
+    expect(tab.locator(".toast").last).to_have_text("Uploaded slow.bin")
+    with tab.expect_event("close"):  # Nothing is lost now, so no second question.
+        tab.close(run_before_unload=True)
+    assert questions == ["beforeunload"]
 
 
 # --- layout ---------------------------------------------------------------------------
@@ -1299,6 +1431,34 @@ def test_trusted_proxy_network_limits_each_client_separately(tmp_path: Path) -> 
         statuses = [failed_login_status(server, "203.0.113.7") for _ in range(6)]
         assert statuses == [401] * 5 + [429]
         assert failed_login_status(server, "198.51.100.9") == 401
+
+
+# --- stopping the server --------------------------------------------------------------
+
+
+def test_stopping_during_an_upload_leaves_no_hidden_file(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+
+    def endless() -> Iterator[bytes]:
+        while True:
+            yield b"x" * 1000
+            time.sleep(0.05)
+
+    # running_server ends like `docker stop`: SIGTERM, then at most 10 seconds.
+    with running_server(data, tmp_path / "server.log") as server:
+        client = httpx.Client(base_url=server.url, headers=CSRF, timeout=30)
+        client.post("api/login", json={"username": USERNAME, "password": PASSWORD})
+        note = client.post("api/notes", json={"title": "Stopped", "content": ""}).json()
+        attachments = server.data / note["id"] / "attachments"
+
+        def upload() -> None:
+            with contextlib.suppress(httpx.HTTPError):  # The server cuts it off.
+                client.put(f"api/notes/{note['id']}/attachments/film.mp4", content=endless())
+
+        threading.Thread(target=upload, daemon=True).start()
+        eventually(lambda: list(attachments.glob(".plainnotes-tmp-*")), "upload did not start")
+    assert list(attachments.iterdir()) == []
 
 
 # --- wikilinks ------------------------------------------------------------------------

@@ -81,11 +81,10 @@ def test_unique_name() -> None:
         ("a.JPG", "image/jpeg", True),
         ("a.jpeg", "image/jpeg", True),
         ("a.ico", "image/x-icon", True),
-        ("a.opus", "audio/ogg", True),
-        ("a.m4v", "video/mp4", True),
-        ("a.mov", "video/quicktime", True),
         ("a.md", "text/plain; charset=utf-8", True),
         ("a.csv", "text/plain; charset=utf-8", True),
+        ("a.mp3", "application/octet-stream", False),
+        ("a.mp4", "application/octet-stream", False),
         ("a.html", "application/octet-stream", False),
         ("a.htm", "application/octet-stream", False),
         ("a.svg", "application/octet-stream", False),
@@ -398,7 +397,7 @@ def test_expected_sha256_value() -> None:
     [
         ("image.png", "image/png", 'inline; filename="image.png"'),
         ("notes.txt", "text/plain; charset=utf-8", 'inline; filename="notes.txt"'),
-        ("clip.mp4", "video/mp4", 'inline; filename="clip.mp4"'),
+        ("clip.mp4", "application/octet-stream", 'attachment; filename="clip.mp4"'),
         ("page.html", "application/octet-stream", 'attachment; filename="page.html"'),
         ("drawing.svg", "application/octet-stream", 'attachment; filename="drawing.svg"'),
         ("paper.pdf", "application/octet-stream", 'attachment; filename="paper.pdf"'),
@@ -439,6 +438,19 @@ def test_only_final_names_are_served(client: TestClient, note_id: str, data_root
     for name in [".DS_Store", "trailing%20", "missing.txt", ".plainnotes-tmp-x"]:
         assert client.get(f"/api/notes/{note_id}/attachments/{name}").status_code == 404
         assert client.delete(f"/api/notes/{note_id}/attachments/{name}").status_code == 404
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_unreadable_attachment_gives_a_permission_error(
+    client: TestClient, note_id: str, data_root: Path
+) -> None:
+    upload(client, note_id, "locked.txt")
+    (folder(data_root, note_id) / "locked.txt").chmod(0)
+    url = f"/api/notes/{note_id}/attachments/locked.txt"
+    response = client.get(url)
+    assert response.status_code == 500
+    assert response.json()["code"] == "permission_denied"
+    assert client.delete(url).status_code == 204
 
 
 def test_symlinks_are_refused(
