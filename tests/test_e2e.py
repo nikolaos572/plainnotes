@@ -405,6 +405,47 @@ def test_discard_takes_back_a_waiting_save(page: Page, server: Server) -> None:
     page.locator("dialog[open]").get_by_role("button", name="Cancel").click()
     expect(page.get_by_label("Note text")).to_have_value("one two")
     expect(page.locator(".dirty-dot")).to_be_visible()
+    assert draft(page, note["id"])["content"] == "one two"
+
+
+def test_leaving_a_new_note_with_save_follows_the_link(page: Page) -> None:
+    title = unique("Left by a link")
+    page.goto("#/new")
+    page.get_by_label("Title").fill(title)
+    page.get_by_role("link", name="plainnotes", exact=True).click()
+    page.locator("dialog[open]").get_by_role("button", name="Save").click()
+    expect(page.get_by_role("heading", name="All notes")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"#/$"))
+    expect(page.get_by_role("link", name=title)).to_be_visible()
+
+
+def test_going_back_during_the_question_stays_in_the_new_note(page: Page) -> None:
+    title = unique("Went back")
+    page.goto("#/new")
+    page.get_by_label("Title").fill(title)
+    page.get_by_role("link", name="plainnotes", exact=True).click()
+    dialog = page.locator("dialog[open]")
+    expect(dialog).to_be_visible()
+    page.go_back()
+    dialog.get_by_role("button", name="Save").click()
+    expect(page).to_have_url(re.compile(r"#/note/[^/]+/edit$"))
+    expect(page.get_by_label("Title")).to_have_value(title)
+
+
+def test_staying_in_a_new_note_that_was_saved_meanwhile(page: Page) -> None:
+    page.goto("#/new")
+    page.get_by_label("Title").fill(unique("Still open"))
+    held: list[Route] = []
+    page.route("**/api/notes", lambda route: held.append(route), times=1)
+    page.keyboard.press("Control+s")
+    expect(page.locator(".editor-actions .primary")).to_be_disabled()
+    page.get_by_role("link", name="plainnotes", exact=True).click()
+    dialog = page.locator("dialog[open]")
+    expect(dialog).to_be_visible()
+    held[0].continue_()
+    expect(page.locator(".editor-actions .primary")).to_be_enabled()
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(page).to_have_url(re.compile(r"#/note/[^/]+/edit$"))
 
 
 def test_crlf_files_keep_their_line_endings(page: Page, server: Server) -> None:
@@ -1130,6 +1171,37 @@ def test_discarding_a_draft(context: BrowserContext, page: Page) -> None:
     expect(second.get_by_label("Note text")).to_have_value("kept")
     wait_for_no_draft(second, note["id"])
     assert_clean(second, problems)
+
+
+def test_discarded_text_does_not_come_back_as_a_draft(page: Page, server: Server) -> None:
+    note = create_note(page, unique("Not a draft"), "")
+    held = type_during_a_save(page, note)
+    wait_for_draft(page, note["id"])
+    page.keyboard.press("Escape")
+    page.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    expect(page.get_by_role("heading", name=note["title"])).to_be_visible()
+    assert draft(page, note["id"]) is None
+    with page.expect_response("**/api/notes/*"):
+        held[0].continue_()
+    page.wait_for_timeout(300)  # The save that was still running must not store it again.
+    assert note_file(server, note).read_text() == "one"
+    assert draft(page, note["id"]) is None
+
+
+def test_text_typed_after_discard_is_a_draft_again(page: Page) -> None:
+    note = create_note(page, unique("Typed on"), "")
+    type_during_a_save(page, note)
+    page.get_by_role("link", name="plainnotes", exact=True).click()
+    page.locator("dialog[open]").get_by_role("button", name="Save").click()
+    # Leaving waits for the save, so the editor stays open, even after Discard.
+    page.get_by_role("button", name="Close").click()
+    page.locator("dialog[open]").get_by_role("button", name="Discard").click()
+    page.get_by_label("Note text").press("End")
+    page.keyboard.type(" three")
+    eventually(
+        lambda: (draft(page, note["id"]) or {}).get("content") == "one two three",
+        "what was typed after Discard is not kept",
+    )
 
 
 def test_draft_of_a_new_note_and_logout(context: BrowserContext, page: Page) -> None:

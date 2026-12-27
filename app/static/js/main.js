@@ -78,7 +78,8 @@ const app = {
   },
   /** Change the URL of the current view without re-rendering it. */
   replaceRoute(hash) {
-    history.replaceState(null, "", hash);
+    // Only while the URL is still this view's; after a click on a link it is the next page's.
+    if (normalized(location.hash) === currentHash) history.replaceState(null, "", hash);
     currentHash = hash;
   },
   setTitle(title) {
