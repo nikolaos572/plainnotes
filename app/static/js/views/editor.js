@@ -124,6 +124,7 @@ export async function editorView({ id, query }, app) {
     saving: null, // the running save, a promise
     saveAgain: false, // whether to save once more after it
     leaving: false,
+    discarded: false, // Discard was chosen, and nothing was typed since
   };
 
   let destroyed = false;
@@ -225,8 +226,8 @@ export async function editorView({ id, query }, app) {
       title: titleInput.value, content: textarea.value, base_revision: state.revision,
       rawContent: contentForSave(),
     };
-    const dirty = isDirty();
-    return queueDraft((editor) => dirty
+    const keep = isDirty() && !state.discarded;
+    return queueDraft((editor) => keep
       ? drafts.saveDraft(noteId, draft, editor)
       : drafts.removeDraft(noteId, editor));
   }
@@ -242,6 +243,7 @@ export async function editorView({ id, query }, app) {
   }
 
   function onEdit() {
+    state.discarded = false;
     refresh();
     clearTimeout(draftTimer);
     draftTimer = setTimeout(writeDraft, 250);
@@ -408,7 +410,11 @@ export async function editorView({ id, query }, app) {
     if (choice === "save") return save();
     if (choice !== "discard") return false;
     state.saveAgain = false;
-    if (!deferDiscard) await dropDraft();
+    if (!deferDiscard) {
+      // A save that is still running must not store the text as a draft again.
+      state.discarded = true;
+      await dropDraft();
+    }
     return true;
   }
 
